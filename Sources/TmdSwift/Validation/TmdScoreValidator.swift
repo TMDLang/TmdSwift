@@ -31,6 +31,9 @@ public enum TmdDiagnosticRule: String, Codable, Equatable, Sendable {
     case stanzaInconsistent = "E-STANZA-INCONSISTENT"
     case stanzaGap = "W-STANZA-GAP"
     case stanzaFallback = "W-STANZA-FALLBACK"
+    case breathNoPrecedingNote = "W-BREATH-NO-PRECEDING-NOTE"
+    case breathInTie = "W-BREATH-IN-TIE"
+    case redundantBreath = "W-REDUNDANT-BREATH"
 
     public static let lyricSlotMismatch: TmdDiagnosticRule = .lyricCount
 }
@@ -604,6 +607,14 @@ public enum TmdScoreValidator {
         // Stage 7: Vocal Lyrics & Stanza Validation (E-LYRIC-*, E-STANZA-*, W-STANZA-*)
         validateLyricsAndStanzas(
             sheet: sheet,
+            lines: lines,
+            options: options,
+            diagnostics: &diagnostics
+        )
+
+        // Stage 8: Breath Mark Validation (W-BREATH-NO-PRECEDING-NOTE, W-BREATH-IN-TIE, W-REDUNDANT-BREATH)
+        validateBreathMarks(
+            expandedSheet: expandedSheet,
             lines: lines,
             options: options,
             diagnostics: &diagnostics
@@ -1199,6 +1210,157 @@ public enum TmdScoreValidator {
             }
         }
         return false
+    }
+
+    // MARK: - Stage 8: Breath Mark Validation
+
+    private enum BreathStreamItem {
+        case unit(Unit)
+        case breathMark
+    }
+
+    private enum BreathSoundingKind {
+        case melodic
+        case nonMelodic
+    }
+
+    private static func validateBreathMarks(
+        expandedSheet: Sheet,
+        lines: [String],
+        options: TmdValidationOptions,
+        diagnostics: inout [TmdScoreDiagnostic]
+    ) {
+        for entry in expandedSheet.entries where !entry.isPrototype && entry.showProgram == nil {
+            let assignment = entry.assignment ?? ""
+            let isNonMelodicTrack =
+                Sheet.isChordSymbolTrack(assignment)
+                || expandedSheet.isPercussionTrack(instrument: assignment)
+
+            var stream: [BreathStreamItem] = []
+            for section in entry.sections {
+                let breathDirectives = section.directives
+                    .filter { $0.kind == .breathMark }
+                    .sorted { $0.position < $1.position }
+                var dirIdx = 0
+                var sectionPos = 0
+
+                for group in section.unitGroups {
+                    while dirIdx < breathDirectives.count
+                        && breathDirectives[dirIdx].position <= sectionPos
+                    {
+                        stream.append(.breathMark)
+                        dirIdx += 1
+                    }
+
+                    let sortedGroupBreaths = group.breathPositions.sorted()
+                    var groupBreathIdx = 0
+                    for uIdx in 0...group.units.count {
+                        while groupBreathIdx < sortedGroupBreaths.count
+                            && sortedGroupBreaths[groupBreathIdx] <= uIdx
+                        {
+                            stream.append(.breathMark)
+                            groupBreathIdx += 1
+                        }
+                        if uIdx < group.units.count {
+                            stream.append(.unit(group.units[uIdx]))
+                        }
+                    }
+
+                    sectionPos += group.length
+                }
+
+                while dirIdx < breathDirectives.count {
+                    stream.append(.breathMark)
+                    dirIdx += 1
+                }
+            }
+
+            guard stream.contains(where: {
+                if case .breathMark = $0 { return true }
+                return false
+            }) else { continue }
+
+            let loc = findTokenLocation(
+                token: "{v}",
+                entryName: entry.name,
+                assignment: entry.assignment,
+                in: lines
+            )
+            let line = loc.line + options.lineOffset
+            let col = loc.column
+
+            var lastSounding: BreathSoundingKind?
+            var hasBreathSinceLastUnit = false
+
+            for (idx, item) in stream.enumerated() {
+                switch item {
+                case .unit(let unit):
+                    hasBreathSinceLastUnit = false
+                    switch unit {
+                    case .note, .multiNote:
+                        lastSounding = .melodic
+                    case .rest, .chord, .percussion:
+                        lastSounding = .nonMelodic
+                    case .tie:
+                        break
+                    }
+                case .breathMark:
+                    if hasBreathSinceLastUnit {
+                        diagnostics.append(
+                            TmdScoreDiagnostic(
+                                file: options.file,
+                                line: line,
+                                column: col,
+                                endLine: line,
+                                endColumn: col + 3,
+                                severity: .warning,
+                                rule: .redundantBreath,
+                                message:
+                                    "Redundant breath mark '{v}' in '\(entry.name)': consecutive breath marks with no intervening duration-bearing event are collapsed into one.",
+                                suggestion: "Remove the duplicate '{v}' directive."
+                            ))
+                        continue
+                    }
+
+                    hasBreathSinceLastUnit = true
+
+                    if isNonMelodicTrack || lastSounding != .melodic {
+                        diagnostics.append(
+                            TmdScoreDiagnostic(
+                                file: options.file,
+                                line: line,
+                                column: col,
+                                endLine: line,
+                                endColumn: col + 3,
+                                severity: .warning,
+                                rule: .breathNoPrecedingNote,
+                                message:
+                                    "Breath mark '{v}' in '\(entry.name)' has no preceding sounding melodic note or multi-note and will be ignored on export.",
+                                suggestion: "Place '{v}' after a sounding melodic note or remove it."
+                            ))
+                    }
+
+                    if let nextUnitItem = stream[(idx + 1)...].first(where: {
+                        if case .unit = $0 { return true }
+                        return false
+                    }), case .unit(.tie) = nextUnitItem {
+                        diagnostics.append(
+                            TmdScoreDiagnostic(
+                                file: options.file,
+                                line: line,
+                                column: col,
+                                endLine: line,
+                                endColumn: col + 3,
+                                severity: .warning,
+                                rule: .breathInTie,
+                                message:
+                                    "Breath mark '{v}' in '\(entry.name)' appears before a continuation tie '-'; the tie remains unbroken.",
+                                suggestion: "Place '{v}' after the tied note finishes instead."
+                            ))
+                    }
+                }
+            }
+        }
     }
 
     private static func countCJKIdeographs(in text: String) -> Int {

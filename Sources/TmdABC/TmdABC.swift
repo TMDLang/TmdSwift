@@ -229,6 +229,7 @@ public struct TmdABCGenerator {
         if noteEvents.count == group.count && noteEvents.count > 1 {
             let suffix = formatDurationSuffix(quarterNotes: first.duration)
             let tie = noteEvents.contains { $0.1.tieStart } ? "-" : ""
+            let breath = noteEvents.contains { $0.1.hasBreathMark } ? "!breath!" : ""
             let pitches = noteEvents.map { note, ev in
                 noteToABCPitch(
                     note,
@@ -237,7 +238,7 @@ public struct TmdABCGenerator {
                     measureStepAlters: &measureStepAlters
                 )
             }
-            return "[\(pitches.joined())]\(suffix)\(tie)"
+            return "\(breath)[\(pitches.joined())]\(suffix)\(tie)"
         }
         if group.count > 1 {
             return group.map {
@@ -266,13 +267,14 @@ public struct TmdABCGenerator {
         switch event.content {
         case .note(let note):
             let tie = event.tieStart ? "-" : ""
+            let breath = event.hasBreathMark ? "!breath!" : ""
             let pitch = noteToABCPitch(
                 note,
                 keyOffset: event.state.keyOffset,
                 defaultKeyStepAlters: defaultKeyStepAlters,
                 measureStepAlters: &measureStepAlters
             )
-            return "\(pitch)\(suffix)\(tie)"
+            return "\(breath)\(pitch)\(suffix)\(tie)"
         case .chord(let chord):
             return "\"\(chord.description)\"z\(suffix)"
         case .rest:
@@ -432,6 +434,8 @@ extension PlaybackDirectiveEvent {
             return "[K:\(key)] "
         case .fixedPitch:
             return "[K:C] "
+        case .breathMark:
+            return ""
         }
     }
 }

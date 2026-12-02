@@ -304,6 +304,8 @@ public struct TmdBrailleGenerator {
                 case .dynamics(let mark):
                     let relOffset = max(0.0, directive.position - measure.startTime)
                     inlineDirectivesByOffset.append((relOffset, ">\(mark.rawValue.uppercased())"))
+                case .breathMark:
+                    break
                 }
             }
 

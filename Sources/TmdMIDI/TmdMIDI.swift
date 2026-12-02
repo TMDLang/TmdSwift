@@ -226,7 +226,7 @@ extension PlaybackDirectiveEvent {
             return MIDIEvent(tick: tick, message: .tempo(state.tempo))
         case .timeSignature(let beat):
             return MIDIEvent(tick: tick, message: .timeSignature(beat))
-        case .dynamics, .absoluteKey, .explicitKey, .relativeKey, .fixedPitch:
+        case .dynamics, .absoluteKey, .explicitKey, .relativeKey, .fixedPitch, .breathMark:
             return nil
         }
     }

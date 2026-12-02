@@ -295,11 +295,13 @@ public struct TmdLilyPondGenerator {
             }
             let chordBody = "<\(pitches.joined(separator: " "))>"
             let hasTieStart = noteEvents.contains { $0.1.tieStart }
+            let hasBreathMark = noteEvents.contains { $0.1.hasBreathMark }
             return formatLilyPondTokens(
                 quarterNotes: first.duration,
                 body: chordBody,
                 tieStart: hasTieStart,
-                dynamic: dynamic
+                dynamic: dynamic,
+                hasBreathMark: hasBreathMark
             )
         }
         if group.count > 1 {
@@ -324,7 +326,8 @@ public struct TmdLilyPondGenerator {
                 quarterNotes: event.duration,
                 body: pitch,
                 tieStart: event.tieStart,
-                dynamic: dynamic
+                dynamic: dynamic,
+                hasBreathMark: event.hasBreathMark
             )
         case .chord(let chord):
             let pitches = chordToLilyPondPitches(chord, keyOffset: event.state.keyOffset)
@@ -374,7 +377,8 @@ public struct TmdLilyPondGenerator {
         body: String,
         tieStart: Bool,
         dynamic: String?,
-        tieInternal: Bool = true
+        tieInternal: Bool = true,
+        hasBreathMark: Bool = false
     ) -> String {
         let durations = decomposeLilyPondDurations(quarterNotes: quarterNotes)
         let dynSuffix = dynamic.map { "\\\($0)" } ?? ""
@@ -383,7 +387,8 @@ public struct TmdLilyPondGenerator {
             let isFirst = (idx == 0)
             let isLast = (idx == durations.count - 1)
             let tie = isLast ? (tieStart ? "~" : "") : (tieInternal ? "~" : "")
-            parts.append("\(body)\(durStr)\(isFirst ? dynSuffix : "")\(tie)")
+            let breath = (isLast && hasBreathMark) ? " \\breathe" : ""
+            parts.append("\(body)\(durStr)\(isFirst ? dynSuffix : "")\(tie)\(breath)")
         }
         return parts.joined(separator: " ")
     }
@@ -563,6 +568,8 @@ extension PlaybackDirectiveEvent {
             return "\\key \(keyTonic) \\major "
         case .fixedPitch:
             return "\\key c \\major "
+        case .breathMark:
+            return ""
         }
     }
 }

@@ -106,6 +106,14 @@
                   "3": { "name": "punctuation.definition.directive.end.tmd" }
                 }
               },
+              {
+                "match": "(\\{)(v)(\\})",
+                "captures": {
+                  "1": { "name": "punctuation.definition.directive.begin.tmd" },
+                  "2": { "name": "keyword.other.directive.breath.tmd" },
+                  "3": { "name": "punctuation.definition.directive.end.tmd" }
+                }
+              },
         {
           "match": "(\\{)(\\?=|[\\?][+-])([A-Ga-g0-9',#b]+)(\\})",
           "captures": {

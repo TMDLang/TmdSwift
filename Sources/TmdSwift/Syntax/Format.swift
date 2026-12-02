@@ -104,10 +104,22 @@ extension Unit {
 extension UnitGroup {
     /// Formats unit group into TMD representation.
     public func format() -> String {
-        if units.count == 1 && length == 1 {
+        if units.count == 1 && length == 1 && breathPositions.isEmpty {
             return units[0].format()
         } else {
-            let unitsStr = units.map { $0.format() }.joined(separator: " ")
+            let sortedBreaths = Array(Set(breathPositions)).sorted()
+            var parts: [String] = []
+            var breathIdx = 0
+            for uIdx in 0...units.count {
+                while breathIdx < sortedBreaths.count && sortedBreaths[breathIdx] <= uIdx {
+                    parts.append("{v}")
+                    breathIdx += 1
+                }
+                if uIdx < units.count {
+                    parts.append(units[uIdx].format())
+                }
+            }
+            let unitsStr = parts.joined(separator: " ")
             let lengthStr = String(repeating: "-", count: length)
             return "(\(unitsStr))%(\(lengthStr))"
         }
@@ -138,13 +150,22 @@ extension Section {
             currentLineTokens.removeAll()
         }
 
+        var hasBreathSinceLastUnit = false
+
         func appendDirectives(at position: Int) {
             while directiveIndex < sortedDirectives.count
                 && sortedDirectives[directiveIndex].position == position
             {
-                ensureLineStarted()
-                currentLineTokens.append(sortedDirectives[directiveIndex].format())
+                let directive = sortedDirectives[directiveIndex]
                 directiveIndex += 1
+                if directive.kind == .breathMark {
+                    if hasBreathSinceLastUnit {
+                        continue
+                    }
+                    hasBreathSinceLastUnit = true
+                }
+                ensureLineStarted()
+                currentLineTokens.append(directive.format())
             }
         }
 
@@ -189,15 +210,27 @@ extension Section {
             }
             ensureLineStarted()
             currentLineTokens.append(unitGroup.format())
+            if !unitGroup.units.isEmpty {
+                hasBreathSinceLastUnit = unitGroup.breathPositions.contains(unitGroup.units.count)
+            } else if !unitGroup.breathPositions.isEmpty {
+                hasBreathSinceLastUnit = true
+            }
             counter += unitGroup.length
             position += unitGroup.length
             appendDirectives(at: position)
             flushLyricsEnding(at: groupIndex + 1)
         }
         while directiveIndex < sortedDirectives.count {
-            ensureLineStarted()
-            currentLineTokens.append(sortedDirectives[directiveIndex].format())
+            let directive = sortedDirectives[directiveIndex]
             directiveIndex += 1
+            if directive.kind == .breathMark {
+                if hasBreathSinceLastUnit {
+                    continue
+                }
+                hasBreathSinceLastUnit = true
+            }
+            ensureLineStarted()
+            currentLineTokens.append(directive.format())
         }
         flushCurrentLine()
         return lines.joined(separator: "\n") + "\n"
@@ -224,6 +257,8 @@ extension SectionDirectiveKind {
             "{?=fixed}"
         case .timeSignature(let beat):
             "{<\(beat.count)/\(beat.noteValue)>}"
+        case .breathMark:
+            "{v}"
         }
     }
 }

@@ -913,9 +913,13 @@ public struct UnitGroup: Equatable {
     /// > Note: Originally named `length` in Aguai's C++ code.
     public let length: Int
 
-    public init(units: [Unit] = [], length: Int = 1) {
+    /// Zero-based indices in `0...units.count` where a `{v}` breath mark occurred inside this group.
+    public let breathPositions: [Int]
+
+    public init(units: [Unit] = [], length: Int = 1, breathPositions: [Int] = []) {
         self.units = units
         self.length = length
+        self.breathPositions = breathPositions
     }
 }
 
@@ -974,6 +978,9 @@ public enum SectionDirectiveKind: Equatable, Sendable {
 
     /// Changes the time signature, for example from 4/4 to 3/4.
     case timeSignature(Beat)
+
+    /// Notation-only, zero-duration breath mark (`{v}`).
+    case breathMark
 }
 
 /// A positioned local change in a TMD section.
@@ -1408,7 +1415,8 @@ public struct Section: Equatable {
         let newGroups = unitGroups.map { group in
             UnitGroup(
                 units: group.units.map { $0.mapNotes(transform) },
-                length: group.length
+                length: group.length,
+                breathPositions: group.breathPositions
             )
         }
         return Section(
