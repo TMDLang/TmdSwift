@@ -202,6 +202,14 @@ public final class Lexer {
             }
         }
 
+        // {v} breath mark (strictly lowercase, no inner whitespace)
+        if c == "{" && peek(offset: 1) == "v" && peek(offset: 2) == "}" {
+            advance()
+            advance()
+            advance()
+            return .breathMark
+        }
+
         // {?= or {?
         if c == "{" && peek(offset: 1) == "?" {
             if peek(offset: 2) == "=" {

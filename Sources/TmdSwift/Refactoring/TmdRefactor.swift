@@ -99,6 +99,7 @@ public struct TmdRefactor {
         var justClosedEntry = false
         var indentLevel = 0
         var activeGridSize: Int?
+        var hasBreathSinceLastUnit = false
         var i = 0
 
         while i < rawLines.count {
@@ -144,6 +145,7 @@ public struct TmdRefactor {
                 if indentLevel == 0 {
                     justClosedEntry = true
                     activeGridSize = nil
+                    hasBreathSinceLastUnit = false
                 }
                 inPlaybackFlow = false
                 i += 1
@@ -256,12 +258,16 @@ public struct TmdRefactor {
             let formattedLine = formatLine(
                 line,
                 indent: indentLevel,
-                addOuterBarlines: shouldAddOuterBarlines
+                addOuterBarlines: shouldAddOuterBarlines,
+                hasBreathSinceLastUnit: &hasBreathSinceLastUnit
             )
-            resultLines.append(formattedLine)
+            if !formattedLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                resultLines.append(formattedLine)
+            }
 
             if trimmedNoComment.hasSuffix("{") {
                 activeGridSize = nil
+                hasBreathSinceLastUnit = false
                 indentLevel += 1
             }
             i += 1

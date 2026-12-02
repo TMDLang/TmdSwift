@@ -293,6 +293,9 @@ private struct TokenParser {
                     } else {
                         return nil
                     }
+                case .breathMark:
+                    recordFailure(at: pos, expected: ["section name", "modulation", "macro"])
+                    return nil
                 default:
                     advance()
                 }
@@ -513,6 +516,16 @@ private struct TokenParser {
                         continue
                     }
 
+                    if current == .breathMark {
+                        advance()
+                        directives.append(
+                            SectionDirective(
+                                position: unitGroups.reduce(0) { $0 + $1.length },
+                                kind: .breathMark))
+                        sawDirectiveSinceLastUnit = true
+                        continue
+                    }
+
                     if current == .openBrace || current == .relativeOrderPrefix
                         || current == .absoluteOrderPrefix || current == .keySignaturePrefix
                         || current == .explicitKeyPrefix || current == .relativeTempoPrefix
@@ -521,6 +534,8 @@ private struct TokenParser {
                             position: unitGroups.reduce(0) { $0 + $1.length })
                         {
                             directives.append(directive)
+                        } else if failureIndex != nil {
+                            return nil
                         } else {
                             advance()
                         }
@@ -542,16 +557,21 @@ private struct TokenParser {
                     if match(.openParen) {
                         skipPipes()
                         var groupUnits: [Unit] = []
+                        var breathPositions: [Int] = []
                         while current != .closeParen && current != .eof {
                             skipPipes()
                             if current == .closeParen { break }
+                            if match(.breathMark) {
+                                breathPositions.append(groupUnits.count)
+                                continue
+                            }
                             let units = parseUnits()
                             if !units.isEmpty {
                                 groupUnits.append(contentsOf: units)
                             } else {
                                 recordFailure(
                                     at: pos,
-                                    expected: ["note", "chord", "tie", "rest", "percussion", ")"])
+                                    expected: ["note", "chord", "tie", "rest", "percussion", "{v}", ")"])
                                 return nil
                             }
                         }
@@ -566,7 +586,9 @@ private struct TokenParser {
                             }
                             match(.closeParen)
                         }
-                        unitGroups.append(UnitGroup(units: groupUnits, length: length))
+                        unitGroups.append(
+                            UnitGroup(
+                                units: groupUnits, length: length, breathPositions: breathPositions))
                     } else {
                         let units = parseUnits()
                         if !units.isEmpty {
@@ -595,7 +617,11 @@ private struct TokenParser {
         }
         match(.closeBrace)
 
-        if instrument.isEmpty && sections.contains(where: { !$0.directives.isEmpty }) {
+        if instrument.isEmpty
+            && sections.contains(where: { section in
+                section.directives.contains { $0.kind != .breathMark }
+            })
+        {
             recordFailure(at: pos, expected: ["prototype without modifiers"])
             return nil
         }
@@ -887,6 +913,10 @@ private struct TokenParser {
             if let dyn = DynamicMark(rawValue: s.lowercased()) {
                 advance()
                 return SectionDirective(position: position, kind: .dynamics(dyn))
+            }
+            if s.lowercased() == "v" {
+                recordFailure(at: directiveTokenPos, expected: ["{v}"])
+                return nil
             }
         case .openAngle:
             advance()

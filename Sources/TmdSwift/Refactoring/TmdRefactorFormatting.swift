@@ -27,6 +27,23 @@ extension TmdRefactor {
         addOuterBarlines: Bool = true,
         playbackContinuation: Bool = false
     ) -> String {
+        var unused = false
+        return formatLine(
+            line,
+            indent: indent,
+            addOuterBarlines: addOuterBarlines,
+            playbackContinuation: playbackContinuation,
+            hasBreathSinceLastUnit: &unused
+        )
+    }
+
+    static func formatLine(
+        _ line: String,
+        indent: Int = 0,
+        addOuterBarlines: Bool = true,
+        playbackContinuation: Bool = false,
+        hasBreathSinceLastUnit: inout Bool
+    ) -> String {
         let indentPrefix = String(repeating: "    ", count: indent)
         var working = line
         var commentSuffix = ""
@@ -147,8 +164,12 @@ extension TmdRefactor {
         // Content / measure line
         let formattedContent = formatMusicalUnits(
             trimmed,
-            addOuterBarlines: addOuterBarlines && !containsOnlyDirectives(trimmed)
+            addOuterBarlines: addOuterBarlines && !containsOnlyDirectives(trimmed),
+            hasBreathSinceLastUnit: &hasBreathSinceLastUnit
         )
+        if formattedContent.isEmpty && commentSuffix.isEmpty {
+            return ""
+        }
         return indentPrefix + formattedContent + commentSuffix
     }
 
@@ -359,6 +380,16 @@ extension TmdRefactor {
     }
 
     static func formatMusicalUnits(_ text: String, addOuterBarlines: Bool = true) -> String {
+        var unused = false
+        return formatMusicalUnits(
+            text, addOuterBarlines: addOuterBarlines, hasBreathSinceLastUnit: &unused)
+    }
+
+    static func formatMusicalUnits(
+        _ text: String,
+        addOuterBarlines: Bool = true,
+        hasBreathSinceLastUnit: inout Bool
+    ) -> String {
         let chars = Array(text)
         var tokens: [String] = []
         var i = 0
@@ -379,8 +410,16 @@ extension TmdRefactor {
 
             if ch == "{" {
                 if let closeIdx = chars[(i + 1)...].firstIndex(of: "}") {
-                    let inner = String(chars[(i + 1)..<closeIdx]).trimmingCharacters(in: .whitespaces)
-                    tokens.append(formatInlineDirective(inner))
+                    let rawInner = String(chars[(i + 1)..<closeIdx])
+                    if rawInner == "v" {
+                        if !hasBreathSinceLastUnit {
+                            tokens.append("{v}")
+                            hasBreathSinceLastUnit = true
+                        }
+                    } else {
+                        let inner = rawInner.trimmingCharacters(in: .whitespaces)
+                        tokens.append(formatInlineDirective(inner))
+                    }
                     i = closeIdx + 1
                 } else {
                     let inner = String(chars[(i + 1)...]).trimmingCharacters(in: .whitespaces)
@@ -394,10 +433,12 @@ extension TmdRefactor {
                 if let closeIdx = chars[(i + 1)...].firstIndex(of: "]") {
                     let inner = String(chars[(i + 1)..<closeIdx]).filter { $0 != " " && $0 != "\t" }
                     tokens.append("[\(inner)]")
+                    hasBreathSinceLastUnit = false
                     i = closeIdx + 1
                 } else {
                     let inner = String(chars[(i + 1)...]).filter { $0 != " " && $0 != "\t" }
                     tokens.append("[\(inner)")
+                    hasBreathSinceLastUnit = false
                     i = chars.count
                 }
                 continue
@@ -406,7 +447,11 @@ extension TmdRefactor {
             if ch == "(" {
                 if let closeIdx = findMatchingParen(in: chars, from: i) {
                     let inner = String(chars[(i + 1)..<closeIdx])
-                    let formattedInner = formatMusicalUnits(inner, addOuterBarlines: false)
+                    let formattedInner = formatMusicalUnits(
+                        inner,
+                        addOuterBarlines: false,
+                        hasBreathSinceLastUnit: &hasBreathSinceLastUnit
+                    )
                     var nextIdx = closeIdx + 1
                     while nextIdx < chars.count && (chars[nextIdx] == " " || chars[nextIdx] == "\t") {
                         nextIdx += 1
@@ -460,17 +505,20 @@ extension TmdRefactor {
                     break
                 }
                 tokens.append(noteUnit)
+                hasBreathSinceLastUnit = false
                 continue
             }
 
             if ch == "0" {
                 tokens.append("0")
+                hasBreathSinceLastUnit = false
                 i += 1
                 continue
             }
 
             if ch == "-" {
                 tokens.append("-")
+                hasBreathSinceLastUnit = false
                 i += 1
                 continue
             }
@@ -486,6 +534,7 @@ extension TmdRefactor {
             }
             if !word.isEmpty {
                 tokens.append(word)
+                hasBreathSinceLastUnit = false
             } else {
                 tokens.append(String(ch))
                 i += 1
