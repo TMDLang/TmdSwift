@@ -111,8 +111,13 @@ public struct TmdLSPCompletionEngine {
             ?? currentLine.startIndex
         let prefix = String(currentLine[..<splitIndex])
 
-        // 1. Check for S-Expression macro completion: inside "-> (" or "(" or "(<word>"
+        // 0. Exclude opaque lyric lines (`L| ...`, `L1| ...`) from musical completions.
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
+        if trimmedPrefix.range(of: #"^L\d*\s*\|"#, options: .regularExpression) != nil {
+            return []
+        }
+
+        // 1. Check for S-Expression macro completion: inside "-> (" or "(" or "(<word>"
         let isInsideMacro: Bool = {
             if trimmedPrefix.hasSuffix("-> (") || trimmedPrefix.hasSuffix("(") {
                 return true
@@ -120,7 +125,10 @@ public struct TmdLSPCompletionEngine {
             if let lastParenIndex = prefix.lastIndex(of: "(") {
                 let afterParen = prefix[prefix.index(after: lastParenIndex)...]
                 // If there is no closing parenthesis after the opening paren, and only letters/digits typed so far
-                if !afterParen.contains(")") && !afterParen.contains(" ") && !afterParen.isEmpty {
+                // (never match when `{` is opened inside a UnitGroup like `| ({` or `| (1{`)
+                if !afterParen.contains(")") && !afterParen.contains(" ")
+                    && !afterParen.contains("{") && !afterParen.isEmpty
+                {
                     return true
                 }
             }

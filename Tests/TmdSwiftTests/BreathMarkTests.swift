@@ -394,6 +394,27 @@ struct BreathMarkTests {
         #expect(TmdRefactor.format(formatted) == formatted)
     }
 
+    @Test func testASTSheetFormatCollapsesBreathAcrossUnitGroupBoundaryAndDirectives() throws {
+        let tmd = """
+            ::SCORE::
+            ** AST Format Breath **
+            != 120
+            ?= C
+            <4/4>
+
+            A:Vocal@|0|{
+                <4*>
+                | 1 {v} ({v} 2 3) {v} {mf} {v} 4 5 |
+            }
+            -> A ->#
+            """
+        let sheet = try TmdParser.parseThrowing(string: tmd)
+        let formatted = sheet.format()
+        #expect(formatted.contains("| 1 {v} (2 3)%(-) {v} {mf} 4 5 |"))
+        #expect(!formatted.contains("{v} ({v}"))
+        #expect(!formatted.contains("{v} {mf} {v}"))
+    }
+
     // MARK: - 5. Notation Exporters (MusicXML, ABC, LilyPond) & Others
 
     @Test func testMusicXMLExportsBreathMarkCorrectly() throws {
@@ -553,5 +574,45 @@ struct BreathMarkTests {
         #expect(groupItems.count == 1)
         #expect(groupItems.first?.label == "v")
         #expect(groupItems.first?.insertText == "v}")
+    }
+
+    @Test func testLSPCompletionExcludesLyricLinesAndHandlesCompactUnitGroupBrace() {
+        let source = """
+            ::SCORE::
+            ** LSP Edge Cases **
+            != 120
+            ?= C
+            <4/4>
+
+            A:Vocal@|0|{
+                <4*>
+                | ({
+                | (1{
+                L| a {
+                L1| a {
+            }
+            -> A ->#
+            """
+        // Line 8: "    | ({" (col 8) — inside UnitGroup with no space, ONLY breath mark
+        let openGroupItems = TmdLSPCompletionEngine.complete(
+            source: source, position: TmdLSPPosition(line: 8, character: 8))
+        #expect(openGroupItems.count == 1)
+        #expect(openGroupItems.first?.label == "v")
+
+        // Line 9: "    | (1{" (col 9) — inside UnitGroup adjacent to digit, ONLY breath mark
+        let digitGroupItems = TmdLSPCompletionEngine.complete(
+            source: source, position: TmdLSPPosition(line: 9, character: 9))
+        #expect(digitGroupItems.count == 1)
+        #expect(digitGroupItems.first?.label == "v")
+
+        // Line 10: "    L| a {" (col 10) — lyric line must return []
+        let lyricItems = TmdLSPCompletionEngine.complete(
+            source: source, position: TmdLSPPosition(line: 10, character: 10))
+        #expect(lyricItems.isEmpty)
+
+        // Line 11: "    L1| a {" (col 11) — numbered stanza lyric line must return []
+        let stanzaLyricItems = TmdLSPCompletionEngine.complete(
+            source: source, position: TmdLSPPosition(line: 11, character: 11))
+        #expect(stanzaLyricItems.isEmpty)
     }
 }

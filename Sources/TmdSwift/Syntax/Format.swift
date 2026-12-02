@@ -104,25 +104,33 @@ extension Unit {
 extension UnitGroup {
     /// Formats unit group into TMD representation.
     public func format() -> String {
-        if units.count == 1 && length == 1 && breathPositions.isEmpty {
-            return units[0].format()
-        } else {
-            let sortedBreaths = Array(Set(breathPositions)).sorted()
-            var parts: [String] = []
-            var breathIdx = 0
-            for uIdx in 0...units.count {
-                while breathIdx < sortedBreaths.count && sortedBreaths[breathIdx] <= uIdx {
+        var hasBreath = false
+        return format(hasBreathSinceLastUnit: &hasBreath)
+    }
+
+    internal func format(hasBreathSinceLastUnit: inout Bool) -> String {
+        let sortedBreaths = Array(Set(breathPositions)).sorted()
+        var parts: [String] = []
+        var breathIdx = 0
+        for uIdx in 0...units.count {
+            while breathIdx < sortedBreaths.count && sortedBreaths[breathIdx] <= uIdx {
+                if !hasBreathSinceLastUnit {
                     parts.append("{v}")
-                    breathIdx += 1
+                    hasBreathSinceLastUnit = true
                 }
-                if uIdx < units.count {
-                    parts.append(units[uIdx].format())
-                }
+                breathIdx += 1
             }
-            let unitsStr = parts.joined(separator: " ")
-            let lengthStr = String(repeating: "-", count: length)
-            return "(\(unitsStr))%(\(lengthStr))"
+            if uIdx < units.count {
+                parts.append(units[uIdx].format())
+                hasBreathSinceLastUnit = false
+            }
         }
+        if units.count == 1 && length == 1 && parts.count == 1 {
+            return parts[0]
+        }
+        let unitsStr = parts.joined(separator: " ")
+        let lengthStr = String(repeating: "-", count: length)
+        return "(\(unitsStr))%(\(lengthStr))"
     }
 }
 
@@ -209,12 +217,8 @@ extension Section {
                 }
             }
             ensureLineStarted()
-            currentLineTokens.append(unitGroup.format())
-            if !unitGroup.units.isEmpty {
-                hasBreathSinceLastUnit = unitGroup.breathPositions.contains(unitGroup.units.count)
-            } else if !unitGroup.breathPositions.isEmpty {
-                hasBreathSinceLastUnit = true
-            }
+            currentLineTokens.append(
+                unitGroup.format(hasBreathSinceLastUnit: &hasBreathSinceLastUnit))
             counter += unitGroup.length
             position += unitGroup.length
             appendDirectives(at: position)
