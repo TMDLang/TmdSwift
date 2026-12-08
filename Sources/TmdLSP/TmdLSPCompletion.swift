@@ -99,7 +99,7 @@ public struct TmdLSPCompletionEngine {
     public static func complete(source: String, position: TmdLSPPosition) -> [TmdLSPCompletionItem]
     {
         let lines = source.components(separatedBy: "\n")
-        guard position.line < lines.count else { return [] }
+        guard lines.indices.contains(position.line) else { return [] }
         let currentLine = lines[position.line]
         let utf16 = currentLine.utf16
         let clampedOffset = min(max(0, position.character), utf16.count)
@@ -111,11 +111,13 @@ public struct TmdLSPCompletionEngine {
             ?? currentLine.startIndex
         let prefix = String(currentLine[..<splitIndex])
 
-        // 0. Exclude opaque lyric lines (`L| ...`, `L1| ...`) from musical completions.
+        // 0. Exclude lyrics, block comments, and show programs from musical completions.
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
         if trimmedPrefix.range(of: #"^L\d*\s*\|"#, options: .regularExpression) != nil {
             return []
         }
+        let sourcePrefix = (Array(lines.prefix(position.line)) + [prefix]).joined(separator: "\n")
+        guard !Lexer.endsInsideOpaqueBlock(sourcePrefix) else { return [] }
 
         // 1. Check for S-Expression macro completion: inside "-> (" or "(" or "(<word>"
         let isInsideMacro: Bool = {

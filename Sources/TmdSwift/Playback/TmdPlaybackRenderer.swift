@@ -502,7 +502,7 @@ public enum TmdPlaybackRenderer {
 
         return PlaybackTimeline(
             events: adjustedEvents.sorted { $0.position < $1.position },
-            directives: adjustedDirectives.sorted { $0.position < $1.position },
+            directives: sortedAndDeduplicatedDirectives(adjustedDirectives),
             duration: cursor.timelinePosition + offset,
             assignment: paragraphs.first?.assignment ?? instrument
         )
@@ -942,6 +942,12 @@ public enum TmdPlaybackRenderer {
             }
         }
 
+        return (events, directives, state, position - start)
+    }
+
+    private static func sortedAndDeduplicatedDirectives(
+        _ directives: [PlaybackDirectiveEvent]
+    ) -> [PlaybackDirectiveEvent] {
         var deduplicatedDirectives: [PlaybackDirectiveEvent] = []
         let sortedAllDirectives = directives.enumerated()
             .sorted {
@@ -961,7 +967,7 @@ public enum TmdPlaybackRenderer {
             deduplicatedDirectives.append(dir)
         }
 
-        return (events, deduplicatedDirectives, state, position - start)
+        return deduplicatedDirectives
     }
 
     /// Calculates total quarter-note duration of a section/paragraph name in a sheet,

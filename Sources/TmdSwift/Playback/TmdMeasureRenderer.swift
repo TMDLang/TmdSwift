@@ -661,7 +661,7 @@ public enum TmdMeasureRenderer {
                     keyOffset: state.keyOffset,
                     declaredKey: state.declaredKey,
                     events: paddedEvents,
-                    directives: directivesInMeasure,
+                    directives: directivesInMeasure.filter { $0.kind != .breathMark },
                     isPickup: mIdx == 0 && pickupDuration != nil
                 ))
 

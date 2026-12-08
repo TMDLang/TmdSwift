@@ -616,3 +616,95 @@ struct BreathMarkTests {
         #expect(stanzaLyricItems.isEmpty)
     }
 }
+
+extension BreathMarkTests {
+    @Test(arguments: ["{ v }", "{v }", "{ v}"])
+    func testFormatterPreservesInvalidBreathSpacing(invalid: String) {
+        let source = """
+            ::SCORE::
+            A:Vocal@|{
+                <4*>
+                | 1 \(invalid) {v} 2 3 4 |
+                | (1 \(invalid) {v} 2) 3 4 5 |
+            }
+            -> A ->#
+            """
+        let formatted = TmdRefactor.format(source)
+        #expect(formatted.contains("| 1 \(invalid) {v} 2 3 4 |"))
+        #expect(formatted.contains("(1 \(invalid) {v} 2)"))
+        #expect(TmdRefactor.format(formatted) == formatted)
+    }
+
+    @Test func testValidatorPointsAtEachOffendingBreathMark() {
+        let source = """
+            ::SCORE::
+            != 120
+            ?= C
+            <4/4>
+            A:Vocal@|{
+                <4*>
+                /* {v} */
+                | 1 {v} 0 {v} (2 {v} {v} -) 3 |
+            }
+            -> A ->#
+            """
+        let diagnostics = TmdScoreValidator.validate(source: source)
+        let bounds: [(TmdDiagnosticRule, Int)] = [
+            (.breathNoPrecedingNote, 15), (.breathInTie, 22), (.redundantBreath, 26),
+        ]
+        for (rule, column) in bounds {
+            let matches = diagnostics.filter { $0.rule == rule }
+            #expect(matches.count == 1)
+            #expect(matches.first?.line == 8)
+            #expect(matches.first?.column == column)
+            #expect(matches.first?.endColumn == column + 3)
+        }
+    }
+
+    @Test(arguments: [("/*", "*/"), ("\"\"\"", "\"\"\"")])
+    func testLSPExcludesOpaqueBlocks(delimiters: (String, String)) {
+        let (open, close) = delimiters
+        let source = """
+            ::SCORE::
+            A:Vocal@|{
+                <4*>
+                \(open)
+                | 1 2 {
+                \(close)
+                | 1 2 {
+            }
+            """
+        #expect(
+            TmdLSPCompletionEngine.complete(
+                source: source, position: .init(line: 4, character: 11)
+            ).isEmpty)
+        #expect(
+            TmdLSPCompletionEngine.complete(
+                source: source, position: .init(line: 6, character: 11)
+            ).contains { $0.label == "v" })
+    }
+
+    @Test func testBreathAtParagraphBoundaryIsPromotedOnce() throws {
+        let source = """
+            ::SCORE::
+            != 120
+            ?= C
+            <4/4>
+            A:Vocal@|{
+                <4*>
+                | 1 2 3 4 {v} |
+            }
+            B:Vocal@|{
+                <4*>
+                | {v} 5 6 7 1^ |
+            }
+            -> A -> B ->#
+            """
+        let sheet = try TmdParser.parseThrowing(string: source)
+        let timeline = TmdPlaybackRenderer.render(sheet: sheet, instrument: "Vocal")
+        #expect(timeline.directives.filter { $0.kind == .breathMark }.map(\.position) == [4])
+        let measures = TmdMeasureRenderer.renderMeasures(sheet: sheet, instrument: "Vocal")
+        #expect(measures.first?.events.last?.hasBreathMark == true)
+        #expect(measures.flatMap(\.directives).allSatisfy { $0.kind != .breathMark })
+    }
+}

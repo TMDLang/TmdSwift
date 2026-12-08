@@ -39,7 +39,8 @@ extension TmdMacroEvaluator {
                     UnitGroup(
                         units: Array(g.units.reversed()),
                         length: g.length,
-                        breathPositions: Array(reversedBreaths)))
+                        breathPositions: Array(reversedBreaths),
+                        breathSourcePositions: Array(g.breathSourcePositions.reversed())))
             }
             for line in s.lyrics {
                 let shiftedRange =

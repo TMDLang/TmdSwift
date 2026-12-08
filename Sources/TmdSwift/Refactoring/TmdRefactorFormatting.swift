@@ -418,7 +418,7 @@ extension TmdRefactor {
                         }
                     } else {
                         let inner = rawInner.trimmingCharacters(in: .whitespaces)
-                        tokens.append(formatInlineDirective(inner))
+                        tokens.append(inner == "v" ? "{\(rawInner)}" : formatInlineDirective(inner))
                     }
                     i = closeIdx + 1
                 } else {

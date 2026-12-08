@@ -6,7 +6,7 @@ public struct TmdParser {
         let lexedTokens = Lexer(string: string).tokenizeWithRanges()
         var parser = TokenParser(
             tokens: lexedTokens.map(\.token),
-            tokenLines: lexedTokens.map { $0.range.start.line }
+            tokenPositions: lexedTokens.map { $0.range.start }
         )
         return parser.parseSheet()
     }
@@ -16,7 +16,7 @@ public struct TmdParser {
         let lexedTokens = Lexer(string: string).tokenizeWithRanges()
         var parser = TokenParser(
             tokens: lexedTokens.map(\.token),
-            tokenLines: lexedTokens.map { $0.range.start.line }
+            tokenPositions: lexedTokens.map { $0.range.start }
         )
         guard let sheet = parser.parseSheet() else {
             let index = diagnosticIndex(
@@ -55,24 +55,23 @@ public struct TmdParser {
 
 private struct TokenParser {
     private let tokens: [Token]
-    private let tokenLines: [Int]
+    private let tokenPositions: [SourcePosition]
     private var pos: Int = 0
     private(set) var failureIndex: Int?
     private(set) var expectedTokens: [String] = []
 
     var position: Int { pos }
 
-    init(tokens: [Token], tokenLines: [Int] = []) {
+    init(tokens: [Token], tokenPositions: [SourcePosition]) {
         self.tokens = tokens
-        self.tokenLines = tokenLines
+        self.tokenPositions = tokenPositions
     }
 
-    private var currentLine: Int {
-        if pos < tokenLines.count {
-            return tokenLines[pos]
-        }
-        return 1
+    private var currentSourcePosition: SourcePosition? {
+        tokenPositions.indices.contains(pos) ? tokenPositions[pos] : nil
     }
+
+    private var currentLine: Int { currentSourcePosition?.line ?? 1 }
 
     private var current: Token {
         if pos < tokens.count {
@@ -517,11 +516,12 @@ private struct TokenParser {
                     }
 
                     if current == .breathMark {
+                        let sourcePosition = currentSourcePosition
                         advance()
                         directives.append(
                             SectionDirective(
                                 position: unitGroups.reduce(0) { $0 + $1.length },
-                                kind: .breathMark))
+                                kind: .breathMark, sourcePosition: sourcePosition))
                         sawDirectiveSinceLastUnit = true
                         continue
                     }
@@ -558,11 +558,14 @@ private struct TokenParser {
                         skipPipes()
                         var groupUnits: [Unit] = []
                         var breathPositions: [Int] = []
+                        var breathSourcePositions: [SourcePosition?] = []
                         while current != .closeParen && current != .eof {
                             skipPipes()
                             if current == .closeParen { break }
-                            if match(.breathMark) {
+                            if current == .breathMark {
                                 breathPositions.append(groupUnits.count)
+                                breathSourcePositions.append(currentSourcePosition)
+                                advance()
                                 continue
                             }
                             let units = parseUnits()
@@ -588,7 +591,8 @@ private struct TokenParser {
                         }
                         unitGroups.append(
                             UnitGroup(
-                                units: groupUnits, length: length, breathPositions: breathPositions))
+                                units: groupUnits, length: length, breathPositions: breathPositions,
+                                breathSourcePositions: breathSourcePositions))
                     } else {
                         let units = parseUnits()
                         if !units.isEmpty {

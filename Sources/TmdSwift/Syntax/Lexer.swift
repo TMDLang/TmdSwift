@@ -14,6 +14,7 @@ public final class Lexer {
     private var index: Int = 0
     private var line: Int = 1
     private var column: Int = 1
+    private var hasUnterminatedOpaqueBlock = false
 
     public init(string: String) {
         self.scalars = Array(string.unicodeScalars)
@@ -52,18 +53,23 @@ public final class Lexer {
                 // Skip block comment /* ... */
                 advance()  // /
                 advance()  // *
-                while !isAtEnd {
-                    if peek() == "*" && peek(offset: 1) == "/" {
-                        advance()  // *
-                        advance()  // /
-                        break
-                    }
+                while !isAtEnd && !(peek() == "*" && peek(offset: 1) == "/") {
                     advance()
                 }
+                hasUnterminatedOpaqueBlock = isAtEnd
+                advance()  // *
+                advance()  // /
             } else {
                 break
             }
         }
+    }
+
+    /// Returns whether the end of a source prefix is inside a block comment or show program.
+    public static func endsInsideOpaqueBlock(_ source: String) -> Bool {
+        let lexer = Lexer(string: source)
+        while lexer.nextToken() != .eof {}
+        return lexer.hasUnterminatedOpaqueBlock
     }
 
     public func tokenize() -> [Token] {
@@ -118,6 +124,7 @@ public final class Lexer {
             {
                 body.append(Character(advance()!))
             }
+            hasUnterminatedOpaqueBlock = isAtEnd
             if !isAtEnd {
                 advance()
                 advance()

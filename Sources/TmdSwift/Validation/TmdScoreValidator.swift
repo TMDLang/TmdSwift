@@ -1216,7 +1216,7 @@ public enum TmdScoreValidator {
 
     private enum BreathStreamItem {
         case unit(Unit)
-        case breathMark
+        case breathMark(SourcePosition?)
     }
 
     private enum BreathSoundingKind {
@@ -1248,17 +1248,18 @@ public enum TmdScoreValidator {
                     while dirIdx < breathDirectives.count
                         && breathDirectives[dirIdx].position <= sectionPos
                     {
-                        stream.append(.breathMark)
+                        stream.append(.breathMark(breathDirectives[dirIdx].sourcePosition))
                         dirIdx += 1
                     }
 
-                    let sortedGroupBreaths = group.breathPositions.sorted()
+                    let sortedGroupBreaths = zip(group.breathPositions, group.breathSourcePositions)
+                        .sorted { $0.0 < $1.0 }
                     var groupBreathIdx = 0
                     for uIdx in 0...group.units.count {
                         while groupBreathIdx < sortedGroupBreaths.count
-                            && sortedGroupBreaths[groupBreathIdx] <= uIdx
+                            && sortedGroupBreaths[groupBreathIdx].0 <= uIdx
                         {
-                            stream.append(.breathMark)
+                            stream.append(.breathMark(sortedGroupBreaths[groupBreathIdx].1))
                             groupBreathIdx += 1
                         }
                         if uIdx < group.units.count {
@@ -1270,24 +1271,10 @@ public enum TmdScoreValidator {
                 }
 
                 while dirIdx < breathDirectives.count {
-                    stream.append(.breathMark)
+                    stream.append(.breathMark(breathDirectives[dirIdx].sourcePosition))
                     dirIdx += 1
                 }
             }
-
-            guard stream.contains(where: {
-                if case .breathMark = $0 { return true }
-                return false
-            }) else { continue }
-
-            let loc = findTokenLocation(
-                token: "{v}",
-                entryName: entry.name,
-                assignment: entry.assignment,
-                in: lines
-            )
-            let line = loc.line + options.lineOffset
-            let col = loc.column
 
             var lastSounding: BreathSoundingKind?
             var hasBreathSinceLastUnit = false
@@ -1304,7 +1291,13 @@ public enum TmdScoreValidator {
                     case .tie:
                         break
                     }
-                case .breathMark:
+                case .breathMark(let sourcePosition):
+                    let line =
+                        (sourcePosition?.line
+                            ?? findEntryLine(
+                                name: entry.name, assignment: entry.assignment, in: lines))
+                        + options.lineOffset
+                    let col = sourcePosition?.column ?? 1
                     if hasBreathSinceLastUnit {
                         diagnostics.append(
                             TmdScoreDiagnostic(
