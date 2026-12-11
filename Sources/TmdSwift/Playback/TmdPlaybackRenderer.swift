@@ -274,7 +274,8 @@ public enum TmdPlaybackRenderer {
             let affectsTempoOrMeter: Bool =
                 switch directive.kind {
                 case .tempo, .relativeTempo, .timeSignature: true
-                case .dynamics, .absoluteKey, .explicitKey, .relativeKey, .fixedPitch: false
+                case .dynamics, .absoluteKey, .explicitKey, .relativeKey, .fixedPitch, .breathMark:
+                    false
                 }
             guard affectsTempoOrMeter else { continue }
             let last = segments[segments.count - 1]
@@ -501,7 +502,7 @@ public enum TmdPlaybackRenderer {
 
         return PlaybackTimeline(
             events: adjustedEvents.sorted { $0.position < $1.position },
-            directives: adjustedDirectives.sorted { $0.position < $1.position },
+            directives: sortedAndDeduplicatedDirectives(adjustedDirectives),
             duration: cursor.timelinePosition + offset,
             assignment: paragraphs.first?.assignment ?? instrument
         )
@@ -556,7 +557,7 @@ public enum TmdPlaybackRenderer {
                     fixedPitch: paragraph.pitchMode == .fixed,
                     minTimeSignaturePosition: minTimeSigPos
                 )
-                for dir in rendered.directives {
+                for dir in rendered.directives where dir.kind != .breathMark {
                     let shifted = PlaybackDirectiveEvent(
                         position: dir.position + offset,
                         kind: dir.kind,
@@ -769,6 +770,20 @@ public enum TmdPlaybackRenderer {
                 let groupDuration = Double(max(0, group.length)) * unitDuration
                 let activeUnits = group.units.filter { $0 != .tie }
 
+                if !group.breathPositions.isEmpty {
+                    let slotDur =
+                        group.units.isEmpty ? 0.0 : (groupDuration / Double(group.units.count))
+                    for breathIdx in group.breathPositions.sorted() {
+                        let breathPos = position + Double(breathIdx) * slotDur
+                        directives.append(
+                            PlaybackDirectiveEvent(
+                                position: breathPos,
+                                kind: .breathMark,
+                                state: state
+                            ))
+                    }
+                }
+
                 if activeUnits.isEmpty {
                     // All units in group are ties
                     if !events.isEmpty {
@@ -930,6 +945,31 @@ public enum TmdPlaybackRenderer {
         return (events, directives, state, position - start)
     }
 
+    private static func sortedAndDeduplicatedDirectives(
+        _ directives: [PlaybackDirectiveEvent]
+    ) -> [PlaybackDirectiveEvent] {
+        var deduplicatedDirectives: [PlaybackDirectiveEvent] = []
+        let sortedAllDirectives = directives.enumerated()
+            .sorted {
+                abs($0.element.position - $1.element.position) < 1e-6
+                    ? $0.offset < $1.offset
+                    : $0.element.position < $1.element.position
+            }
+            .map(\.element)
+        var lastBreathPosition: Double?
+        for dir in sortedAllDirectives {
+            if dir.kind == .breathMark {
+                if let prevPos = lastBreathPosition, abs(dir.position - prevPos) < 1e-6 {
+                    continue
+                }
+                lastBreathPosition = dir.position
+            }
+            deduplicatedDirectives.append(dir)
+        }
+
+        return deduplicatedDirectives
+    }
+
     /// Calculates total quarter-note duration of a section/paragraph name in a sheet,
     /// measured from the section's downbeat anchor (measure 0) to the latest ending note.
     public static func duration(of name: String, in sheet: Sheet, beat: Beat? = nil) -> Double {
@@ -1054,6 +1094,8 @@ extension SectionDirectiveKind {
                 tempo: state.tempo, keyOffset: state.keyOffset, declaredKey: state.declaredKey,
                 timeSignature: beat,
                 dynamicLevel: state.dynamicLevel)
+        case .breathMark:
+            state
         }
     }
 }

@@ -913,9 +913,29 @@ public struct UnitGroup: Equatable {
     /// > Note: Originally named `length` in Aguai's C++ code.
     public let length: Int
 
-    public init(units: [Unit] = [], length: Int = 1) {
+    /// Zero-based indices in `0...units.count` where a `{v}` breath mark occurred inside this group.
+    public let breathPositions: [Int]
+
+    let breathSourcePositions: [SourcePosition?]
+
+    public init(units: [Unit] = [], length: Int = 1, breathPositions: [Int] = []) {
+        self.init(
+            units: units, length: length, breathPositions: breathPositions,
+            breathSourcePositions: Array(repeating: nil, count: breathPositions.count))
+    }
+
+    init(
+        units: [Unit], length: Int, breathPositions: [Int], breathSourcePositions: [SourcePosition?]
+    ) {
         self.units = units
         self.length = length
+        self.breathPositions = breathPositions
+        self.breathSourcePositions = breathSourcePositions
+    }
+
+    public static func == (lhs: UnitGroup, rhs: UnitGroup) -> Bool {
+        lhs.units == rhs.units && lhs.length == rhs.length
+            && lhs.breathPositions == rhs.breathPositions
     }
 }
 
@@ -974,6 +994,9 @@ public enum SectionDirectiveKind: Equatable, Sendable {
 
     /// Changes the time signature, for example from 4/4 to 3/4.
     case timeSignature(Beat)
+
+    /// Notation-only, zero-duration breath mark (`{v}`).
+    case breathMark
 }
 
 /// A positioned local change in a TMD section.
@@ -984,9 +1007,20 @@ public struct SectionDirective: Equatable, Sendable {
     /// The tempo, key, or time-signature change to apply.
     public let kind: SectionDirectiveKind
 
+    let sourcePosition: SourcePosition?
+
     public init(position: Int, kind: SectionDirectiveKind) {
+        self.init(position: position, kind: kind, sourcePosition: nil)
+    }
+
+    init(position: Int, kind: SectionDirectiveKind, sourcePosition: SourcePosition?) {
         self.position = position
         self.kind = kind
+        self.sourcePosition = sourcePosition
+    }
+
+    public static func == (lhs: SectionDirective, rhs: SectionDirective) -> Bool {
+        lhs.position == rhs.position && lhs.kind == rhs.kind
     }
 }
 
@@ -1408,7 +1442,9 @@ public struct Section: Equatable {
         let newGroups = unitGroups.map { group in
             UnitGroup(
                 units: group.units.map { $0.mapNotes(transform) },
-                length: group.length
+                length: group.length,
+                breathPositions: group.breathPositions,
+                breathSourcePositions: group.breathSourcePositions
             )
         }
         return Section(

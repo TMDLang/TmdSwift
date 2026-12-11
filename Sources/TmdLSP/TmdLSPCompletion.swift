@@ -53,6 +53,14 @@ public struct TmdLSPCompletionEngine {
         ("play", "(play ${1:Theme} ${2:Violin})", "Track Binding: (play <theme> <assignment>)"),
     ]
 
+    public static let breathMarkCompletion = TmdLSPCompletionItem(
+        label: "v",
+        kind: .value,
+        detail: "Breath Mark ({v})",
+        documentation: "Zero-duration, notation-only breath mark attached after the preceding sounding note.",
+        insertText: "v}"
+    )
+
     public static let sectionDirectiveCompletions: [TmdLSPCompletionItem] = [
         TmdLSPCompletionItem(
             label: "!= 120", kind: .snippet, detail: "Absolute Tempo (BPM)",
@@ -85,12 +93,13 @@ public struct TmdLSPCompletionEngine {
         TmdLSPCompletionItem(
             label: "<4/4>", kind: .snippet, detail: "Time Signature Change",
             insertText: "<${1:4}/${2:4}>}", insertTextFormat: 2),
+        breathMarkCompletion,
     ]
 
     public static func complete(source: String, position: TmdLSPPosition) -> [TmdLSPCompletionItem]
     {
         let lines = source.components(separatedBy: "\n")
-        guard position.line < lines.count else { return [] }
+        guard lines.indices.contains(position.line) else { return [] }
         let currentLine = lines[position.line]
         let utf16 = currentLine.utf16
         let clampedOffset = min(max(0, position.character), utf16.count)
@@ -102,8 +111,15 @@ public struct TmdLSPCompletionEngine {
             ?? currentLine.startIndex
         let prefix = String(currentLine[..<splitIndex])
 
-        // 1. Check for S-Expression macro completion: inside "-> (" or "(" or "(<word>"
+        // 0. Exclude lyrics, block comments, and show programs from musical completions.
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
+        if trimmedPrefix.range(of: #"^L\d*\s*\|"#, options: .regularExpression) != nil {
+            return []
+        }
+        let sourcePrefix = (Array(lines.prefix(position.line)) + [prefix]).joined(separator: "\n")
+        guard !Lexer.endsInsideOpaqueBlock(sourcePrefix) else { return [] }
+
+        // 1. Check for S-Expression macro completion: inside "-> (" or "(" or "(<word>"
         let isInsideMacro: Bool = {
             if trimmedPrefix.hasSuffix("-> (") || trimmedPrefix.hasSuffix("(") {
                 return true
@@ -111,7 +127,10 @@ public struct TmdLSPCompletionEngine {
             if let lastParenIndex = prefix.lastIndex(of: "(") {
                 let afterParen = prefix[prefix.index(after: lastParenIndex)...]
                 // If there is no closing parenthesis after the opening paren, and only letters/digits typed so far
-                if !afterParen.contains(")") && !afterParen.contains(" ") && !afterParen.isEmpty {
+                // (never match when `{` is opened inside a UnitGroup like `| ({` or `| (1{`)
+                if !afterParen.contains(")") && !afterParen.contains(" ")
+                    && !afterParen.contains("{") && !afterParen.isEmpty
+                {
                     return true
                 }
             }
@@ -256,10 +275,17 @@ public struct TmdLSPCompletionEngine {
 
         // 5. Section directives: after an open brace, filtered by the typed prefix.
         if let lastBraceIndex = prefix.lastIndex(of: "{") {
+            let beforeBrace = String(prefix[..<lastBraceIndex])
             let afterBrace = String(prefix[prefix.index(after: lastBraceIndex)...])
             if !afterBrace.contains("}") && afterBrace.count <= 16 {
                 let typed = afterBrace.trimmingCharacters(in: .whitespaces).lowercased()
-                let matches = sectionDirectiveCompletions.filter {
+                let isInsideUnitGroup: Bool = {
+                    guard let lastOpenParen = beforeBrace.lastIndex(of: "(") else { return false }
+                    return !beforeBrace[lastOpenParen...].contains(")")
+                }()
+                let candidates =
+                    isInsideUnitGroup ? [breathMarkCompletion] : sectionDirectiveCompletions
+                let matches = candidates.filter {
                     typed.isEmpty || $0.label.lowercased().hasPrefix(typed)
                 }
                 guard nextChar == "}" else { return matches }

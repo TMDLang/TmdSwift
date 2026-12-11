@@ -70,6 +70,7 @@ public struct MeasureEvent: Equatable, Sendable {
     public let lyric: LyricSyllable?
     public let isLyricMelisma: Bool
     public let stanzaLyrics: [Int: LyricSoundingUnit]
+    public let hasBreathMark: Bool
 
     public init(
         startOffset: Double,
@@ -80,7 +81,8 @@ public struct MeasureEvent: Equatable, Sendable {
         state: PlaybackState,
         lyric: LyricSyllable? = nil,
         isLyricMelisma: Bool = false,
-        stanzaLyrics: [Int: LyricSoundingUnit] = [:]
+        stanzaLyrics: [Int: LyricSoundingUnit] = [:],
+        hasBreathMark: Bool = false
     ) {
         self.startOffset = startOffset
         self.duration = duration
@@ -91,6 +93,7 @@ public struct MeasureEvent: Equatable, Sendable {
         self.lyric = lyric
         self.isLyricMelisma = isLyricMelisma
         self.stanzaLyrics = stanzaLyrics
+        self.hasBreathMark = hasBreathMark
     }
 }
 
@@ -368,15 +371,17 @@ public enum TmdMeasureRenderer {
             case .syllable(let lyric):
                 return MeasureEvent(startOffset: event.startOffset, duration: event.duration,
                     content: event.content, tieStart: event.tieStart, tieStop: event.tieStop,
-                    state: event.state, lyric: lyric, isLyricMelisma: false)
+                    state: event.state, lyric: lyric, isLyricMelisma: false,
+                    hasBreathMark: event.hasBreathMark)
             case .tie:
                 return MeasureEvent(startOffset: event.startOffset, duration: event.duration,
                     content: event.content, tieStart: event.tieStart, tieStop: event.tieStop,
-                    state: event.state, isLyricMelisma: true)
+                    state: event.state, isLyricMelisma: true,
+                    hasBreathMark: event.hasBreathMark)
             case .rest:
                 return MeasureEvent(startOffset: event.startOffset, duration: event.duration,
                     content: event.content, tieStart: event.tieStart, tieStop: event.tieStop,
-                    state: event.state)
+                    state: event.state, hasBreathMark: event.hasBreathMark)
             case nil:
                 return event
             }
@@ -656,7 +661,7 @@ public enum TmdMeasureRenderer {
                     keyOffset: state.keyOffset,
                     declaredKey: state.declaredKey,
                     events: paddedEvents,
-                    directives: directivesInMeasure,
+                    directives: directivesInMeasure.filter { $0.kind != .breathMark },
                     isPickup: mIdx == 0 && pickupDuration != nil
                 ))
 
@@ -678,10 +683,90 @@ public enum TmdMeasureRenderer {
             )
         }
 
+        attachBreathMarks(
+            to: &measures,
+            directives: timeline.directives,
+            sheet: sheet,
+            instrument: instrument
+        )
+
         return applyEngraving
             ? annotateEngraving(measures, sheet: sheet, instrument: instrument,
                 preservePickup: preservePickup)
             : measures
+    }
+
+    /// Attaches deduplicated `.breathMark` directives to the immediately preceding sounding melodic note
+    /// (including across non-initial barlines), ignoring breath marks on chord/percussion tracks or
+    /// without a preceding sounding melodic note.
+    private static func attachBreathMarks(
+        to measures: inout [Measure],
+        directives: [PlaybackDirectiveEvent],
+        sheet: Sheet,
+        instrument: String
+    ) {
+        guard !measures.isEmpty else { return }
+        guard !Sheet.isChordSymbolTrack(instrument),
+            !sheet.isPercussionTrack(instrument: instrument)
+        else { return }
+
+        let epsilon = 1e-4
+        let rawBreathPositions = directives
+            .filter { $0.kind == .breathMark }
+            .map(\.position)
+            .sorted()
+        guard !rawBreathPositions.isEmpty else { return }
+
+        var breathPositions: [Double] = []
+        for pos in rawBreathPositions {
+            if let last = breathPositions.last, abs(pos - last) < epsilon {
+                continue
+            }
+            breathPositions.append(pos)
+        }
+
+        for breathPos in breathPositions {
+            // Find the latest event strictly starting before breathPos across all measures.
+            var foundMeasureIdx: Int?
+            var foundStartOffset: Double?
+            outer: for mIdx in measures.indices.reversed() {
+                let measure = measures[mIdx]
+                for evIdx in measure.events.indices.reversed() {
+                    let ev = measure.events[evIdx]
+                    let absStart = measure.startTime + ev.startOffset
+                    if absStart < breathPos - epsilon {
+                        foundMeasureIdx = mIdx
+                        foundStartOffset = ev.startOffset
+                        break outer
+                    }
+                }
+            }
+
+            guard let mIdx = foundMeasureIdx, let targetOffset = foundStartOffset else {
+                continue
+            }
+            let measure = measures[mIdx]
+            // Inspect the simultaneous event group at targetOffset: attach only if it is a sounding melodic note.
+            if let primaryNoteIdx = measure.events.firstIndex(where: {
+                abs($0.startOffset - targetOffset) < epsilon && $0.content.isNote
+            }) {
+                var updatedEvents = measure.events
+                let ev = updatedEvents[primaryNoteIdx]
+                updatedEvents[primaryNoteIdx] = MeasureEvent(
+                    startOffset: ev.startOffset,
+                    duration: ev.duration,
+                    content: ev.content,
+                    tieStart: ev.tieStart,
+                    tieStop: ev.tieStop,
+                    state: ev.state,
+                    lyric: ev.lyric,
+                    isLyricMelisma: ev.isLyricMelisma,
+                    stanzaLyrics: ev.stanzaLyrics,
+                    hasBreathMark: true
+                )
+                measures[mIdx] = measure.withEvents(updatedEvents)
+            }
+        }
     }
 
     private static func initialPickupDuration(sheet: Sheet, fallback: Beat) -> Double? {
@@ -727,14 +812,16 @@ public enum TmdMeasureRenderer {
                     content: previousEvent.content, tieStart: true, tieStop: previousEvent.tieStop,
                     state: previousEvent.state, lyric: previousEvent.lyric,
                     isLyricMelisma: previousEvent.isLyricMelisma,
-                    stanzaLyrics: previousEvent.stanzaLyrics)
+                    stanzaLyrics: previousEvent.stanzaLyrics,
+                    hasBreathMark: previousEvent.hasBreathMark)
                 let nextEvent = nextEvents[nextIndex]
                 nextEvents[nextIndex] = MeasureEvent(
                     startOffset: nextEvent.startOffset, duration: nextEvent.duration,
                     content: nextEvent.content, tieStart: nextEvent.tieStart, tieStop: true,
                     state: nextEvent.state, lyric: nextEvent.lyric,
                     isLyricMelisma: nextEvent.isLyricMelisma,
-                    stanzaLyrics: nextEvent.stanzaLyrics)
+                    stanzaLyrics: nextEvent.stanzaLyrics,
+                    hasBreathMark: nextEvent.hasBreathMark)
             }
             result[index] = previous.withEvents(previousEvents)
             result[index + 1] = next.withEvents(nextEvents)
@@ -967,7 +1054,8 @@ public enum TmdMeasureRenderer {
                     isLyricMelisma: lhs.isLyricMelisma,
                     stanzaLyrics: lhs.stanzaLyrics.merging(rhs.stanzaLyrics.reduce(into: [:]) { map, item in
                         map[source.stanza ?? item.key] = item.value
-                    }) { first, _ in first })
+                    }) { first, _ in first },
+                    hasBreathMark: lhs.hasBreathMark)
             }
             result[targetIndex] = targetMeasure.withEngraving(sectionName: targetMeasure.sectionName,
                 repeatStart: targetMeasure.repeatStart, repeatCount: targetMeasure.repeatCount,

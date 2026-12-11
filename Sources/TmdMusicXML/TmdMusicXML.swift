@@ -342,7 +342,8 @@ public struct TmdMusicXMLGenerator {
                                 tieStop: subTieStop,
                                 accidentalText: accidentalText,
                                 isChordContinuation: emittedNoteInGroup,
-                                lyricsXML: lyricsXML
+                                lyricsXML: lyricsXML,
+                                hasBreathMark: !emittedNoteInGroup && isLastChunk && event.hasBreathMark
                             )
                             emittedNoteInGroup = true
                         case .chord(let chord):
@@ -796,7 +797,8 @@ public struct TmdMusicXMLGenerator {
         tieStop: Bool = false,
         accidentalText: String? = nil,
         isChordContinuation: Bool = false,
-        lyricsXML: String = ""
+        lyricsXML: String = "",
+        hasBreathMark: Bool = false
     ) -> String {
         let (step, alter, octave) = pitchToStepAlterOctave(note: note, keyOffset: keyOffset)
         var xml = "        <note>\n"
@@ -825,13 +827,18 @@ public struct TmdMusicXMLGenerator {
         }
         xml += generateDurationElementsXML(
             duration: duration, divisions: divisions, accidentalText: accidentalText)
-        if tieStart || tieStop {
+        if tieStart || tieStop || hasBreathMark {
             xml += "          <notations>\n"
             if tieStop {
                 xml += "            <tied type=\"stop\"/>\n"
             }
             if tieStart {
                 xml += "            <tied type=\"start\"/>\n"
+            }
+            if hasBreathMark {
+                xml += "            <articulations>\n"
+                xml += "              <breath-mark/>\n"
+                xml += "            </articulations>\n"
             }
             xml += "          </notations>\n"
         }
@@ -987,6 +994,8 @@ extension PlaybackDirectiveEvent {
             return "        <attributes><key><fifths>\(fifths)</fifths></key></attributes>\n"
         case .fixedPitch:
             return "        <attributes><key><fifths>0</fifths></key></attributes>\n"
+        case .breathMark:
+            return ""
         }
     }
 }

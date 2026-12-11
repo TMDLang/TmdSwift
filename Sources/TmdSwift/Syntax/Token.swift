@@ -25,6 +25,7 @@ public enum Token: Equatable, Sendable {
     case arrowEnd  // ->#
     case relativeOrderPrefix  // {?
     case absoluteOrderPrefix  // {?=
+    case breathMark  // {v}
 
     case number(Int)  // e.g. 120, 4, 16
     case positiveNumber(Int)  // e.g. +4, +30
@@ -64,6 +65,7 @@ public enum Token: Equatable, Sendable {
         case .arrowEnd: return "->#"
         case .relativeOrderPrefix: return "{?"
         case .absoluteOrderPrefix: return "{?="
+        case .breathMark: return "{v}"
         case .number: return "number"
         case .positiveNumber: return "positive number"
         case .double: return "decimal number"

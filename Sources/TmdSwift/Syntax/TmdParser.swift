@@ -6,7 +6,7 @@ public struct TmdParser {
         let lexedTokens = Lexer(string: string).tokenizeWithRanges()
         var parser = TokenParser(
             tokens: lexedTokens.map(\.token),
-            tokenLines: lexedTokens.map { $0.range.start.line }
+            tokenPositions: lexedTokens.map { $0.range.start }
         )
         return parser.parseSheet()
     }
@@ -16,7 +16,7 @@ public struct TmdParser {
         let lexedTokens = Lexer(string: string).tokenizeWithRanges()
         var parser = TokenParser(
             tokens: lexedTokens.map(\.token),
-            tokenLines: lexedTokens.map { $0.range.start.line }
+            tokenPositions: lexedTokens.map { $0.range.start }
         )
         guard let sheet = parser.parseSheet() else {
             let index = diagnosticIndex(
@@ -55,24 +55,23 @@ public struct TmdParser {
 
 private struct TokenParser {
     private let tokens: [Token]
-    private let tokenLines: [Int]
+    private let tokenPositions: [SourcePosition]
     private var pos: Int = 0
     private(set) var failureIndex: Int?
     private(set) var expectedTokens: [String] = []
 
     var position: Int { pos }
 
-    init(tokens: [Token], tokenLines: [Int] = []) {
+    init(tokens: [Token], tokenPositions: [SourcePosition]) {
         self.tokens = tokens
-        self.tokenLines = tokenLines
+        self.tokenPositions = tokenPositions
     }
 
-    private var currentLine: Int {
-        if pos < tokenLines.count {
-            return tokenLines[pos]
-        }
-        return 1
+    private var currentSourcePosition: SourcePosition? {
+        tokenPositions.indices.contains(pos) ? tokenPositions[pos] : nil
     }
+
+    private var currentLine: Int { currentSourcePosition?.line ?? 1 }
 
     private var current: Token {
         if pos < tokens.count {
@@ -293,6 +292,9 @@ private struct TokenParser {
                     } else {
                         return nil
                     }
+                case .breathMark:
+                    recordFailure(at: pos, expected: ["section name", "modulation", "macro"])
+                    return nil
                 default:
                     advance()
                 }
@@ -513,6 +515,17 @@ private struct TokenParser {
                         continue
                     }
 
+                    if current == .breathMark {
+                        let sourcePosition = currentSourcePosition
+                        advance()
+                        directives.append(
+                            SectionDirective(
+                                position: unitGroups.reduce(0) { $0 + $1.length },
+                                kind: .breathMark, sourcePosition: sourcePosition))
+                        sawDirectiveSinceLastUnit = true
+                        continue
+                    }
+
                     if current == .openBrace || current == .relativeOrderPrefix
                         || current == .absoluteOrderPrefix || current == .keySignaturePrefix
                         || current == .explicitKeyPrefix || current == .relativeTempoPrefix
@@ -521,6 +534,8 @@ private struct TokenParser {
                             position: unitGroups.reduce(0) { $0 + $1.length })
                         {
                             directives.append(directive)
+                        } else if failureIndex != nil {
+                            return nil
                         } else {
                             advance()
                         }
@@ -542,16 +557,24 @@ private struct TokenParser {
                     if match(.openParen) {
                         skipPipes()
                         var groupUnits: [Unit] = []
+                        var breathPositions: [Int] = []
+                        var breathSourcePositions: [SourcePosition?] = []
                         while current != .closeParen && current != .eof {
                             skipPipes()
                             if current == .closeParen { break }
+                            if current == .breathMark {
+                                breathPositions.append(groupUnits.count)
+                                breathSourcePositions.append(currentSourcePosition)
+                                advance()
+                                continue
+                            }
                             let units = parseUnits()
                             if !units.isEmpty {
                                 groupUnits.append(contentsOf: units)
                             } else {
                                 recordFailure(
                                     at: pos,
-                                    expected: ["note", "chord", "tie", "rest", "percussion", ")"])
+                                    expected: ["note", "chord", "tie", "rest", "percussion", "{v}", ")"])
                                 return nil
                             }
                         }
@@ -566,7 +589,10 @@ private struct TokenParser {
                             }
                             match(.closeParen)
                         }
-                        unitGroups.append(UnitGroup(units: groupUnits, length: length))
+                        unitGroups.append(
+                            UnitGroup(
+                                units: groupUnits, length: length, breathPositions: breathPositions,
+                                breathSourcePositions: breathSourcePositions))
                     } else {
                         let units = parseUnits()
                         if !units.isEmpty {
@@ -595,7 +621,11 @@ private struct TokenParser {
         }
         match(.closeBrace)
 
-        if instrument.isEmpty && sections.contains(where: { !$0.directives.isEmpty }) {
+        if instrument.isEmpty
+            && sections.contains(where: { section in
+                section.directives.contains { $0.kind != .breathMark }
+            })
+        {
             recordFailure(at: pos, expected: ["prototype without modifiers"])
             return nil
         }
@@ -887,6 +917,10 @@ private struct TokenParser {
             if let dyn = DynamicMark(rawValue: s.lowercased()) {
                 advance()
                 return SectionDirective(position: position, kind: .dynamics(dyn))
+            }
+            if s.lowercased() == "v" {
+                recordFailure(at: directiveTokenPos, expected: ["{v}"])
+                return nil
             }
         case .openAngle:
             advance()

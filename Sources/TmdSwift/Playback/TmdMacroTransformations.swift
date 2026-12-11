@@ -34,7 +34,13 @@ extension TmdMacroEvaluator {
         var origOffset = 0
         for s in sections {
             for g in s.unitGroups {
-                allGroups.append(UnitGroup(units: Array(g.units.reversed()), length: g.length))
+                let reversedBreaths = g.breathPositions.map { max(0, g.units.count - $0) }.reversed()
+                allGroups.append(
+                    UnitGroup(
+                        units: Array(g.units.reversed()),
+                        length: g.length,
+                        breathPositions: Array(reversedBreaths),
+                        breathSourcePositions: Array(g.breathSourcePositions.reversed())))
             }
             for line in s.lyrics {
                 let shiftedRange =
