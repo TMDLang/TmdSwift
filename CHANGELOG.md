@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- Added the notation-only `{v}` breath mark to the parser, validator, formatter, LSP, VS Code grammar, and MusicXML, LilyPond, and ABC exporters. Playback timing and MIDI output are unchanged.
+- Added repeat, volta, barline, and lyric stanza engraving, with options to flatten repeats.
+- Added Swift MCP integration and an engraving regression score.
+
+### Fixed
+- Preserved explicit lyric stanzas when flattening, including pickup and repeat boundaries.
+- Aligned lyric grids and formatter behavior, including underscore rests and selection of lyric-bearing vocal tracks.
+
 ## [0.2.6] - 2026-10-27
 
 ### Added
