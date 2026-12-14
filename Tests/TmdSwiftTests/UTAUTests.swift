@@ -8,8 +8,9 @@ import Testing
 @Suite("UTAU Exporter Tests")
 struct UTAUTests {
 
-    @Test("Repeated pickup stanza note starts match MIDI ticks")
-    func repeatedPickupStanzasMatchMIDI() throws {
+    @Test("Repeated pickup stanza note starts match MIDI ticks", arguments: [false, true])
+    func repeatedPickupStanzasMatchMIDI(sustainAcrossPickup: Bool) throws {
+        let tail = sustainAcrossPickup ? "-" : "0"
         let sheet = try TmdParser.parseThrowing(string: """
             ::SCORE::
             ** Pickup Repeat Repro **
@@ -19,9 +20,9 @@ struct UTAUTests {
 
             Song:Piano@|-1|{
                 <4*>
-                | 0 0 1 | 3 5 3 | 1 - 0 |
-                L1| 0 0 來 | 汝 小 生 | 族 - 0 |
-                L2| 0 0 來 | 汝 小 生 | 國 - 0 |
+                | 0 0 1 | 3 5 3 | 1 - \(tail) |
+                L1| 0 0 來 | 汝 小 生 | 族 - \(tail) |
+                L2| 0 0 來 | 汝 小 生 | 國 - \(tail) |
             }
 
             -> Song[L1] -> Song[L2] ->#
@@ -34,10 +35,13 @@ struct UTAUTests {
             guard case .noteOn = event.message else { return nil }
             return Int(event.tick)
         }
+        let firstStanzaTail = try #require(timeline.events.first { $0.lyric?.cleanWord == "族" })
+        #expect(firstStanzaTail.duration == (sustainAcrossPickup ? 3 : 2))
 
         let ust = TmdUSTGenerator.generateUST(from: sheet)
         var offset = 0
         var noteTicks: [Int] = []
+        var noteLengths: [Int] = []
         var sungLyrics: [String] = []
         for block in ust.components(separatedBy: "\r\n\r\n") {
             let lines = block.components(separatedBy: "\r\n")
@@ -46,6 +50,7 @@ struct UTAUTests {
             let lyricLine = try #require(lines.first(where: { $0.hasPrefix("Lyric=") }))
             if lyricLine != "Lyric=R" {
                 noteTicks.append(offset)
+                noteLengths.append(length)
                 sungLyrics.append(String(lyricLine.dropFirst("Lyric=".count)))
             }
             offset += length
@@ -53,6 +58,7 @@ struct UTAUTests {
 
         #expect(midiTicks == [960, 1440, 1920, 2400, 2880, 3840, 4320, 4800, 5280, 5760])
         #expect(noteTicks == midiTicks)
+        #expect(noteLengths == [480, 480, 480, 480, 960, 480, 480, 480, 480, sustainAcrossPickup ? 1440 : 960])
         #expect(sungLyrics == ["來", "汝", "小", "生", "族", "來", "汝", "小", "生", "國"])
         #expect(offset == 7200)
     }
