@@ -129,6 +129,24 @@ struct UTAUTests {
         }
     }
 
+    @Test("A trailing chord retains silence through its onset")
+    func trailingChordRetainsSilenceThroughOnset() throws {
+        let sheet = try TmdParser.parseThrowing(string: """
+            ::SCORE::
+            != 120
+            ?= C
+            <4/4>
+            A:Piano@|0|{
+                <4*>
+                | 1 [C] [F] [G] |
+            }
+            -> A ->#
+            """)
+        let ust = TmdUSTGenerator.generateUST(from: sheet, targetInstrument: "Piano")
+        #expect(ust.contains("Length=480\r\nLyric=a\r\n"))
+        #expect(ust.contains("Length=960\r\nLyric=R\r\n"))
+    }
+
     @Test("Test UTAU rest insertion and sustained notes")
     func testUSTWithRestsAndTies() throws {
         let tmdContent = """

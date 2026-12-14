@@ -130,11 +130,18 @@ public struct TmdUSTGenerator: Sendable {
             currentTick = end
         }
 
-        let lastRestEnd = timeline.events.reduce(0.0) { end, event in
-            guard case .rest = event.content else { return end }
-            return max(end, event.position + event.duration)
+        let silenceEnd = timeline.events.reduce(0.0) { end, event in
+            switch event.content {
+            case .rest:
+                return max(end, event.position + event.duration)
+            case .chord, .percussion:
+                // These events are not sung, but their onsets can follow the last note.
+                return max(end, event.position)
+            case .note:
+                return end
+            }
         }
-        let trailingTicks = tick(at: lastRestEnd) - currentTick
+        let trailingTicks = tick(at: silenceEnd) - currentTick
         if trailingTicks > 0 {
             lines.append(contentsOf: formatRestNote(index: noteIndex, ticks: trailingTicks))
         }
