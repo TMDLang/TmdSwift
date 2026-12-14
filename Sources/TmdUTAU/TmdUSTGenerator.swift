@@ -68,70 +68,75 @@ public struct TmdUSTGenerator: Sendable {
             "",
         ]
 
-        var currentPosition = 0.0
+        var currentTick = 0
         var currentTempo = initialTempo
         var noteIndex = 0
         var lyricIndex = 0
+        let ticksPerQuarter = Double(options.ticksPerQuarter)
+        func tick(at position: Double) -> Int {
+            Int((position * ticksPerQuarter).rounded())
+        }
 
-        for event in timeline.monophonicEvents(mergeMelisma: true) {
-            // Fill any timeline gap prior to this event with a Rest (Lyric=R)
-            if event.position > currentPosition {
-                let gapDuration = event.position - currentPosition
-                let gapTicks = Int((gapDuration * Double(options.ticksPerQuarter)).rounded())
-                if gapTicks > 0 {
-                    lines.append(contentsOf: formatRestNote(index: noteIndex, ticks: gapTicks))
-                    noteIndex += 1
-                }
-                currentPosition = event.position
+        // A pickup can sound over a rest from another occurrence. Serialize only
+        // the gaps between notes so overlapping rests never add time to the UST.
+        let notes = timeline.monophonicEvents(mergeMelisma: true).filter { $0.content.isNote }
+        for (index, event) in notes.enumerated() {
+            guard case .note(let note) = event.content else { continue }
+            let start = max(currentTick, tick(at: event.position))
+            var end = tick(at: event.position + event.duration)
+            // UST is monophonic. Preserve the next onset when notes overlap,
+            // subject to the minimum length of one tick per note.
+            if index + 1 < notes.count {
+                end = min(end, tick(at: notes[index + 1].position))
+            }
+            end = max(start + 1, end)
+
+            if start > currentTick {
+                lines.append(contentsOf: formatRestNote(index: noteIndex, ticks: start - currentTick))
+                noteIndex += 1
             }
 
-            switch event.content {
-            case .note(let note):
-                let ticks = max(
-                    1, Int((event.duration * Double(options.ticksPerQuarter)).rounded()))
-                let pitch = TmdMIDIGenerator.noteToMIDIPitch(note, keyOffset: event.state.keyOffset)
-                let lyric: String
-                if let clean = event.lyric?.cleanWord, !clean.isEmpty {
-                    lyric = clean
-                } else if event.isLyricMelisma {
-                    lyric = "-"
-                } else if lyricIndex < options.lyrics.count {
-                    lyric = options.lyrics[lyricIndex]
-                    lyricIndex += 1
-                } else {
-                    lyric = options.defaultLyric
-                }
-
-                var noteLines: [String] = [
-                    String(format: "[#%04d]", noteIndex),
-                    "Length=\(ticks)",
-                    "Lyric=\(lyric)",
-                    "NoteNum=\(pitch)",
-                    "PreUtterance=",
-                    "Intensity=100",
-                    "Modulation=0",
-                ]
-
-                if abs(event.state.tempo - currentTempo) > 0.001 {
-                    noteLines.append(String(format: "Tempo=%.2f", event.state.tempo))
-                    currentTempo = event.state.tempo
-                }
-
-                noteLines.append("")
-                lines.append(contentsOf: noteLines)
-                noteIndex += 1
-                currentPosition = event.position + event.duration
-
-            case .rest:
-                let ticks = max(
-                    1, Int((event.duration * Double(options.ticksPerQuarter)).rounded()))
-                lines.append(contentsOf: formatRestNote(index: noteIndex, ticks: ticks))
-                noteIndex += 1
-                currentPosition = event.position + event.duration
-
-            case .chord, .percussion:
-                break
+            let pitch = TmdMIDIGenerator.noteToMIDIPitch(note, keyOffset: event.state.keyOffset)
+            let lyric: String
+            if let clean = event.lyric?.cleanWord, !clean.isEmpty {
+                lyric = clean
+            } else if event.isLyricMelisma {
+                lyric = "-"
+            } else if lyricIndex < options.lyrics.count {
+                lyric = options.lyrics[lyricIndex]
+                lyricIndex += 1
+            } else {
+                lyric = options.defaultLyric
             }
+
+            var noteLines: [String] = [
+                String(format: "[#%04d]", noteIndex),
+                "Length=\(end - start)",
+                "Lyric=\(lyric)",
+                "NoteNum=\(pitch)",
+                "PreUtterance=",
+                "Intensity=100",
+                "Modulation=0",
+            ]
+
+            if abs(event.state.tempo - currentTempo) > 0.001 {
+                noteLines.append(String(format: "Tempo=%.2f", event.state.tempo))
+                currentTempo = event.state.tempo
+            }
+
+            noteLines.append("")
+            lines.append(contentsOf: noteLines)
+            noteIndex += 1
+            currentTick = end
+        }
+
+        let lastRestEnd = timeline.events.reduce(0.0) { end, event in
+            guard case .rest = event.content else { return end }
+            return max(end, event.position + event.duration)
+        }
+        let trailingTicks = tick(at: lastRestEnd) - currentTick
+        if trailingTicks > 0 {
+            lines.append(contentsOf: formatRestNote(index: noteIndex, ticks: trailingTicks))
         }
 
         lines.append("[#TRACKEND]")
