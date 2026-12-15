@@ -8,6 +8,61 @@ import Testing
 @Suite("UTAU Exporter Tests")
 struct UTAUTests {
 
+    @Test("Repeated pickup stanza note starts match MIDI ticks", arguments: [false, true])
+    func repeatedPickupStanzasMatchMIDI(sustainAcrossPickup: Bool) throws {
+        let tail = sustainAcrossPickup ? "-" : "0"
+        let sheet = try TmdParser.parseThrowing(string: """
+            ::SCORE::
+            ** Pickup Repeat Repro **
+            != 96
+            ?= D
+            <3/4>
+
+            Song:Piano@|-1|{
+                <4*>
+                | 0 0 1 | 3 5 3 | 1 - \(tail) |
+                L1| 0 0 來 | 汝 小 生 | 族 - \(tail) |
+                L2| 0 0 來 | 汝 小 生 | 國 - \(tail) |
+            }
+
+            -> Song[L1] -> Song[L2] ->#
+            """)
+        let timeline = TmdPlaybackRenderer.render(sheet: sheet, instrument: "Piano")
+        let midi = TmdMIDIGenerator.instrumentEvents(
+            timeline: timeline, instrument: "Piano", midiInstrument: MIDIInstrument.resolve("Piano"),
+            channel: 0, ticksPerQuarter: 480)
+        let midiTicks = midi.compactMap { event -> Int? in
+            guard case .noteOn = event.message else { return nil }
+            return Int(event.tick)
+        }
+        let firstStanzaTail = try #require(timeline.events.first { $0.lyric?.cleanWord == "族" })
+        #expect(firstStanzaTail.duration == (sustainAcrossPickup ? 3 : 2))
+
+        let ust = TmdUSTGenerator.generateUST(from: sheet)
+        var offset = 0
+        var noteTicks: [Int] = []
+        var noteLengths: [Int] = []
+        var sungLyrics: [String] = []
+        for block in ust.components(separatedBy: "\r\n\r\n") {
+            let lines = block.components(separatedBy: "\r\n")
+            guard let lengthLine = lines.first(where: { $0.hasPrefix("Length=") }) else { continue }
+            let length = try #require(Int(lengthLine.dropFirst("Length=".count)))
+            let lyricLine = try #require(lines.first(where: { $0.hasPrefix("Lyric=") }))
+            if lyricLine != "Lyric=R" {
+                noteTicks.append(offset)
+                noteLengths.append(length)
+                sungLyrics.append(String(lyricLine.dropFirst("Lyric=".count)))
+            }
+            offset += length
+        }
+
+        #expect(midiTicks == [960, 1440, 1920, 2400, 2880, 3840, 4320, 4800, 5280, 5760])
+        #expect(noteTicks == midiTicks)
+        #expect(noteLengths == [480, 480, 480, 480, 960, 480, 480, 480, 480, sustainAcrossPickup ? 1440 : 960])
+        #expect(sungLyrics == ["來", "汝", "小", "生", "族", "來", "汝", "小", "生", "國"])
+        #expect(offset == 7200)
+    }
+
     @Test("Test basic UTAU (.ust) generation domain invariants")
     func testBasicUSTGeneration() throws {
         let tmdContent = """
@@ -57,6 +112,45 @@ struct UTAUTests {
 
         // Verify footer
         #expect(ust.contains("[#TRACKEND]"))
+    }
+
+    @Test("A coarse tick resolution retains every monophonic note")
+    func coarseTickResolutionRetainsNotes() throws {
+        let sheet = try TmdParser.parseThrowing(string: """
+            ::SCORE::
+            != 120
+            ?= C
+            <4/4>
+            A:Vocal@|0|{
+                <16*>
+                1 2 3 4
+            }
+            -> A ->#
+            """)
+        let ust = TmdUSTGenerator.generateUST(
+            from: sheet, options: USTExportOptions(lyrics: ["a", "b", "c", "d"], ticksPerQuarter: 1))
+        #expect(ust.components(separatedBy: "Length=1\r\n").count == 5)
+        for lyric in ["a", "b", "c", "d"] {
+            #expect(ust.contains("Lyric=\(lyric)\r\n"))
+        }
+    }
+
+    @Test("A trailing chord retains silence through its onset")
+    func trailingChordRetainsSilenceThroughOnset() throws {
+        let sheet = try TmdParser.parseThrowing(string: """
+            ::SCORE::
+            != 120
+            ?= C
+            <4/4>
+            A:Piano@|0|{
+                <4*>
+                | 1 [C] [F] [G] |
+            }
+            -> A ->#
+            """)
+        let ust = TmdUSTGenerator.generateUST(from: sheet, targetInstrument: "Piano")
+        #expect(ust.contains("Length=480\r\nLyric=a\r\n"))
+        #expect(ust.contains("Length=960\r\nLyric=R\r\n"))
     }
 
     @Test("Test UTAU rest insertion and sustained notes")
