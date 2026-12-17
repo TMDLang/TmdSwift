@@ -174,5 +174,6 @@ func vscodeBundledSkillMarkdownMatchesTmdSkillSSOT() throws {
     ).replacingOccurrences(of: "\r\n", with: "\n")
 
     #expect(TmdSkill.skillMarkdown.contains("[pitchMode=fixed]"))
+    #expect(TmdSkill.skillMarkdown.contains("| 1 - {v} 2 3 |"))
     #expect(vscodeSkill == TmdSkill.skillMarkdown)
 }

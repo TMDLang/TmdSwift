@@ -285,6 +285,21 @@ public enum TmdSkill {
         | {p} 1 2 {f} 3 4 |
         ```
 
+        ### 6.1 Breath marks
+
+        Use `{v}` (lowercase, with no spaces inside the braces) after a melodic note or multi-note to mark where to breathe. For a sustained note, place it after the last tie extension, as in `1 - {v}`. A breath mark uses no beats or lyric slots and leaves MIDI and audio playback timing unchanged.
+
+        In 4/4, this measure still has four beats:
+
+        ```tmd
+        <4*>
+        | 1 - {v} 2 3 |
+        ```
+
+        Place `{v}` only in musical measures, including inside tuplets. Keep it out of score headers, playback orders, and lyric lines. It can attach across a barline to the immediately preceding note. Placing it at track start, after a rest, on a chord or percussion track, or before a tie continuation triggers a checker warning. Repeated marks at the same rhythmic position collapse into one.
+
+        MusicXML renders `<breath-mark/>`, LilyPond renders `\\breathe`, and ABC renders `!breath!`.
+
         ---
 
         ## 7. Arrangement and Playback Orders
