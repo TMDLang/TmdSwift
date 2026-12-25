@@ -2,9 +2,12 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ main, dev ]
+    branches: ["**"]
   pull_request:
     branches: [ main, dev ]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -110,7 +113,47 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           DEBUG_BIN_PATH="$(swift build --show-bin-path)"
-          TMD_BIN_PATH="$DEBUG_BIN_PATH/tmd" swift test -v --no-parallel
+          flags=()
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            flags+=(--enable-code-coverage)
+          fi
+          TMD_BIN_PATH="$DEBUG_BIN_PATH/tmd" swift test -v --no-parallel "${flags[@]}"
+
+      - name: Check out PR base
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Measure PR base coverage
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        working-directory: base
+        run: |
+          TMD_BIN_PATH="$(swift build --show-bin-path)/tmd" swift test --no-parallel --enable-code-coverage
+          cp "$(swift test --show-codecov-path)" "$RUNNER_TEMP/base.json"
+
+      - name: Summarize Swift coverage
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p .build/coverage
+          cp "$(swift test --show-codecov-path)" .build/coverage/coverage.json
+          reports=(.build/coverage/coverage.json)
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            reports+=("$RUNNER_TEMP/base.json")
+          fi
+          jq -ers --arg root "$PWD" -f scripts/coverage.jq "${reports[@]}" > .build/coverage/summary.txt
+          echo '## Swift coverage (macOS, Sources/ files reported by SwiftPM)' >> "$GITHUB_STEP_SUMMARY"
+          cat .build/coverage/summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Swift coverage
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-coverage-macos
+          path: .build/coverage/
+          if-no-files-found: error
 
       - name: Run Tests (Windows)
         if: runner.os == 'Windows'
@@ -166,3 +209,51 @@ jobs:
           name: tmd-${{ matrix.os }}
           path: artifacts/*
           if-no-files-found: error
+
+  coverage-comment:
+    needs: build-and-test
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+    concurrency: coverage-comment-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: swift-coverage-macos
+          path: coverage
+
+      - name: Update PR coverage comment
+        uses: actions/github-script@v7
+        env:
+          REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts
+        with:
+          script: |
+            const { readFileSync } = require('node:fs')
+            const summary = readFileSync('coverage/summary.txt', 'utf8').trim()
+            const pr = context.payload.pull_request
+            const repo = context.repo
+            const { data: live } = await github.rest.pulls.get({ ...repo, pull_number: pr.number })
+            if (live.head.sha !== pr.head.sha || live.base.sha !== pr.base.sha) return
+
+            const marker = '<!-- swift-coverage -->'
+            const body = [
+              marker, '### Swift coverage (macOS)', '',
+              summary, '',
+              'SwiftPM-reported files in `Sources/` · ' + pr.head.sha.slice(0, 7),
+              '[Download swift-coverage-macos](' + process.env.REPORT_URL + ')'
+            ].join('\n')
+            const issues = github.rest.issues
+            const params = { ...repo, issue_number: pr.number }
+            const comments = await github.paginate(issues.listComments, { ...params, per_page: 100 })
+            const existing = comments.find(c =>
+              c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker))
+            if (existing) {
+              await issues.updateComment({ ...repo, comment_id: existing.id, body })
+            } else {
+              await issues.createComment({ ...params, body })
+            }
